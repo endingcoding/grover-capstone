@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: "If you use this work, please cite it as below."
+title: "GROVER capstone"
+abstract: "Reproducible spatial multi-omics fusion of RNA, protein and histology with GROVER on a human tonsil Visium CytAssist sample"
+type: software
+authors:
+  - given-names: "Yongjun"
+    family-names: "Xiao"
+    email: "Yongjun.Xiao@mbzuai.ac.ae"
+    orcid: "https://orcid.org/0009-0004-5117-5377"
+repository-code: "https://github.com/endingcoding/grover-capstone"
+license: MIT
+version: 0.1.0
+date-released: "2026-11-29"
