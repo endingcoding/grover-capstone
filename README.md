@@ -41,7 +41,7 @@ pixi run reproduce
 | Step | Command | What it does | Time |
 |------|---------|--------------|------|
 | 1 | `pixi run download` | Installs the locked environment on first use (about 640 MB), downloads the example dataset (78 MB) and checks its SHA-256 checksums | 1–3 min |
-| 2 | `pixi run train` | Trains GROVER for 300 epochs on the CPU and saves embeddings, clusters and metrics | 3.5 min on 24 threads, 5 on 8, 7.5 on 4 |
+| 2 | `pixi run train` | Trains GROVER for 300 epochs on the CPU and saves embeddings, clusters and metrics | 3.5 min on 24 threads, 5 on 8, 7.5 on 4 fast cores; 20 min on a GitHub runner |
 | 3 | `pixi run report` | Renders `reports/grover-report.html` | under 1 min |
 
 Other entry points: `pixi run tutorial` runs the original tutorial step by step
@@ -59,8 +59,10 @@ A container image of the environment can be built from `containers/Dockerfile`
 Any recent laptop. Measured on 2026-11-29 on a Linux workstation (Intel Xeon
 w7-2495X, 24 threads used): 3.1 GB of disk for the environment, 92 MB for the
 unpacked data, 5 MB for the results; the whole `pixi run reproduce` took 3.9
-minutes and at most 3.5 GB of memory. On GitHub's 4-core runners it takes about
-8 minutes.
+minutes and at most 3.5 GB of memory. On a GitHub Actions runner (4 slower
+virtual cores) the environment installs in 15 seconds and `pixi run reproduce`
+takes 20 minutes, almost all of it training; a laptop with 8 or more cores
+needs about 5 minutes.
 
 ## Outputs
 
