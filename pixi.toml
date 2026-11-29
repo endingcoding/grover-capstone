@@ -5,20 +5,33 @@ name = "grover-capstone"
 description = "Reproducible spatial multi-omics fusion of RNA, protein and histology with GROVER on a human tonsil Visium CytAssist sample"
 authors = ["Yongjun Xiao <Yongjun.Xiao@mbzuai.ac.ae>"]
 channels = ["conda-forge", "bioconda"]
-platforms = ["linux-64", "osx-arm64", "osx-64", "win-64"]
+platforms = ["linux-64", "osx-arm64"]
 version = "0.1.0"
 
 [dependencies]
-python = "3.13.*"
+python = "3.12.*"
 quarto = ">=1.9"
 jupyterlab = ">=4"
 ipykernel = ">=7"
 pandas = ">=2"
-matplotlib = ">=3.9"
 papermill = ">=2.6"   # Quarto needs it for report parameters (-P)
+pytorch-cpu = ">=2.4"
+scanpy = ">=1.10"
+anndata = ">=0.10"
+scikit-misc = ">=0.5"
+scikit-learn = ">=1.5"
+scipy = ">=1.13"
+numpy = ">=1.26"
+pillow = ">=10"
+tqdm = ">=4.66"
+pyyaml = ">=6"
+matplotlib-base = ">=3.9"
 
 [tasks]
 check = { cmd = "python --version && quarto --version", description = "Check that the tools work" }
-# `reproduce` must rebuild every result from the raw data with one command.
-# The lessons replace this placeholder with real steps.
-reproduce = { cmd = "python -c \"print('Nothing to reproduce yet: add your steps to the reproduce task in pixi.toml')\"", description = "Rebuild all results from raw data" }
+download = { cmd = "python scripts/download_data.py", description = "Download the example dataset and verify its checksums" }
+train = { cmd = "python scripts/run_grover.py config/config.yaml", depends-on = ["download"], description = "Train GROVER and save embeddings, clusters and metrics" }
+report = { cmd = "quarto render reports/grover-report.qmd", depends-on = ["train"], description = "Render the Quarto report" }
+# `pixi run reproduce`: download the data, train GROVER, render the report.
+reproduce = [{ task = "download" }, { task = "train" }, { task = "report" }]
+tutorial = { cmd = "jupyter nbconvert --to notebook --execute notebooks/tutorial.ipynb --ExecutePreprocessor.timeout=3600 --output-dir results --output tutorial.ipynb", depends-on = ["download"], description = "Run the tutorial notebook end to end (output in results/tutorial.ipynb)" }
