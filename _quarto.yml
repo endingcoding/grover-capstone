@@ -1,0 +1,8 @@
+# Quarto settings for this project.
+project:
+  # Run code in reports and notebooks from the project folder, so paths like
+  # "config/config.yaml" work everywhere, as in the scripts.
+  execute-dir: project
+  # `quarto render` without a file name renders only the reports.
+  render:
+    - reports/*.qmd

@@ -1,0 +1,193 @@
+---
+title: "Spatial multi-omics fusion with GROVER"
+subtitle: "RNA, protein and histology of a human tonsil section (Visium CytAssist)"
+author: "Yongjun Xiao"
+date: today
+format:
+  html:
+    embed-resources: true
+    toc: true
+    code-fold: true
+    code-tools: true
+execute:
+  warning: false
+bibliography: references.bib
+jupyter: python3
+---
+
+## Question
+
+Spatial transcriptomics measures thousands of genes per spot, spatial proteomics
+a few dozen proteins, and the H&E image shows the tissue at a much finer
+resolution than either. GROVER [@xiao2026grover] fuses the three modalities into
+one embedding per spot. On one public sample we ask: **does the fused embedding
+separate the tissue into spatially coherent regions, and how well does the RNA
+embedding alone predict the measured protein panel?**
+
+## Data
+
+```{python}
+#| label: setup
+import json
+import sys
+from pathlib import Path
+
+import matplotlib
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import torch
+import yaml
+from PIL import Image
+
+config = yaml.safe_load(Path("config/config.yaml").read_text())
+data_dir = Path(config["data_dir"])
+results = Path(config["results_dir"])
+
+metrics = json.loads((results / "metrics.json").read_text())
+clusters = pd.read_csv(results / "clusters.csv", index_col="barcode")
+emb = np.load(results / "embeddings.npz")
+he = Image.open(data_dir / "he_lowres.png")
+he_scale = json.loads((data_dir / "he_lowres.json").read_text())["scale"]
+```
+
+The sample is a formalin-fixed human tonsil section profiled by 10x Genomics
+with Visium CytAssist gene and protein expression [@tenx_tonsil]. After matching
+spot barcodes across modalities, `{python} f"{metrics['n_spots']:,}"` spots remain,
+each with `{python} f"{metrics['n_genes']:,}"` genes, `{python} metrics['n_proteins']`
+antibody-derived proteins and a `{python} metrics['image_embedding_dim']`-dimensional
+embedding of the H&E image around the spot (@tbl-data).
+
+```{python}
+#| label: tbl-data
+#| tbl-cap: "The three modalities of the tonsil sample, as given to GROVER."
+pd.DataFrame({
+    "Modality": ["RNA", "Protein", "Histology (H&E)"],
+    "Features per spot": [metrics["n_genes"], metrics["n_proteins"], metrics["image_embedding_dim"]],
+    "Preprocessing": [
+        f"{config['n_top_genes']:,} highly variable genes (Seurat v3), library-size normalised, log1p, PCA",
+        "centred log-ratio per spot, PCA",
+        "OmiCLIP image embedding (computed beforehand, see README)",
+    ],
+}).set_index("Modality")
+```
+
+## Method
+
+For each modality GROVER builds a spatial graph (each spot linked to its
+`{python} config['n_spatial_neighbors']` nearest spots) and a feature graph
+(each spot linked to its 20 most similar spots), encodes it with a graph
+convolution followed by a Kolmogorov–Arnold layer, and fuses the three
+embeddings with a mixture of experts. Training combines reconstruction,
+cross-modal contrastive and RNA → protein translation losses. Here the model was
+trained for `{python} config['epochs']` epochs on the `{python} metrics['device'].upper()`
+(`{python} metrics['threads']` threads, `{python} f"{metrics['train_seconds'] / 60:.1f}"`
+minutes) with seed `{python} config['seed']`. Preprocessing follows Scanpy
+[@wolf2018scanpy] and Seurat [@stuart2019seurat].
+
+## Tissue regions from the fused embedding
+
+KMeans on the fused GROVER embedding gives `{python} config['n_clusters']`
+clusters. @fig-clusters shows them on the H&E image: the clusters form
+contiguous regions, and several appear as rounded patches that match the
+lymphoid follicles visible in the tissue. Part of this spatial coherence is by
+design, because GROVER's encoders smooth each spot with its spatial neighbours.
+
+```{python}
+#| label: fig-clusters
+#| fig-cap: "GROVER clusters on the H&E image of the tonsil section. Each dot is one Visium spot, coloured by its KMeans cluster on the fused embedding."
+#| fig-alt: "H&E image of a human tonsil section; the left two thirds are covered by several thousand coloured dots, one per Visium spot. Dots of the same colour form contiguous patches, including many rounded patches of one colour that sit on the lymphoid follicles, ringed by dots of other colours."
+fig, ax = plt.subplots(figsize=(7, 7))
+ax.imshow(he, alpha=0.7)
+cmap = plt.get_cmap("tab10", config["n_clusters"])
+points = ax.scatter(clusters["pixel_col"] * he_scale, clusters["pixel_row"] * he_scale,
+                    c=clusters["cluster"], cmap=cmap, s=4, vmin=-0.5, vmax=config["n_clusters"] - 0.5)
+ax.set_axis_off()
+fig.colorbar(points, ax=ax, ticks=range(config["n_clusters"]), fraction=0.035, label="Cluster")
+fig.tight_layout()
+plt.show()
+```
+
+```{python}
+#| label: spatial-coherence
+# Share of each spot's spatial neighbours (k nearest in array coordinates) in the same cluster,
+# compared with the share expected if cluster labels were shuffled.
+from sklearn.neighbors import NearestNeighbors
+
+k = config["n_spatial_neighbors"]
+xy = clusters[["array_row", "array_col"]].to_numpy()
+_, idx = NearestNeighbors(n_neighbors=k + 1).fit(xy).kneighbors(xy)
+labels = clusters["cluster"].to_numpy()
+same = (labels[idx[:, 1:]] == labels[:, None]).mean()
+shares = clusters["cluster"].value_counts(normalize=True)
+expected = float((shares ** 2).sum())
+```
+
+Of each spot's `{python} k` nearest neighbours, `{python} f"{100 * same:.0f}"`% are in
+the same cluster, against `{python} f"{100 * expected:.0f}"`% expected for randomly
+placed labels with the same cluster sizes.
+
+## RNA → protein translation
+
+GROVER decodes the RNA embedding alone into the protein feature space. @tbl-translation
+compares this translation with the measured protein features (both in the
+`{python} metrics['n_proteins']`-dimensional PCA space), and @fig-cosine shows the
+spread over spots.
+
+```{python}
+#| label: tbl-translation
+#| tbl-cap: "Agreement between the protein features predicted from RNA and the measured ones. Cosine similarity is per spot; Pearson r is per feature, across spots."
+pd.DataFrame({
+    "Metric": ["Mean cosine similarity", "Median cosine similarity", "Mean absolute error",
+               "Root mean squared error", "Median Pearson r per feature"],
+    "Value": [metrics["cosine_mean"], metrics["cosine_median"], metrics["mae"],
+              metrics["rmse"], metrics["pearson_r_median"]],
+}).set_index("Metric").round(3)
+```
+
+```{python}
+#| label: fig-cosine
+#| fig-cap: "Per-spot cosine similarity between the RNA → protein translation and the measured protein features. The dashed line marks the mean."
+#| fig-alt: "Histogram of per-spot cosine similarity between predicted and measured protein features, ranging from about -0.4 to 0.85, a single broad peak around 0.3 to 0.5, with the mean marked by a dashed vertical line near 0.37."
+from sklearn.metrics.pairwise import cosine_similarity
+
+cosine = np.diag(cosine_similarity(emb["rna_to_protein"], emb["protein_measured"]))
+fig, ax = plt.subplots(figsize=(6, 3.5))
+ax.hist(cosine, bins=50, color="#2a78d6")
+ax.axvline(cosine.mean(), color="black", linestyle="--", linewidth=1)
+ax.set_xlabel("Cosine similarity per spot")
+ax.set_ylabel("Spots")
+fig.tight_layout()
+plt.show()
+```
+
+The median spot reaches a cosine similarity of
+`{python} f"{metrics['cosine_median']:.2f}"`: the RNA embedding carries part, but
+far from all, of the protein signal. Per protein feature the agreement is weak
+(median Pearson r `{python} f"{metrics['pearson_r_median']:.2f}"`), as expected for
+a 35-antibody panel whose PCA components mix several proteins.
+
+## Limitations
+
+This is one sample, trained once with one seed on the CPU. The image embeddings
+come from OmiCLIP, whose weights are available only from its authors, so this
+project starts from the embeddings rather than from the raw image. Numbers can
+differ slightly (in the second or third decimal) between operating systems,
+because the linear algebra libraries differ; the README lists the expected range.
+
+## Software
+
+```{python}
+#| label: versions
+import anndata, scanpy, sklearn
+print(f"Python {sys.version.split()[0]}, PyTorch {torch.__version__}, scanpy {scanpy.__version__}, "
+      f"anndata {anndata.__version__}, scikit-learn {sklearn.__version__}, pandas {pd.__version__}, "
+      f"matplotlib {matplotlib.__version__}")
+```
+
+The exact version of every package is in `pixi.lock`.
+
+## References
+
+::: {#refs}
+:::
