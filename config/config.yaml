@@ -1,0 +1,22 @@
+# Settings for the GROVER analysis. Change them here, not in the code.
+# Used by scripts/run_grover.py and reports/grover-report.qmd.
+
+sample: human_tonsil             # folder under data/raw/
+data_dir: data/raw/human_tonsil  # unpacked by `pixi run download`
+results_dir: results/human_tonsil
+
+seed: 2025                       # fixes Python, NumPy and PyTorch random numbers
+device: cpu                      # "cpu" (default, runs on any laptop and on GitHub Actions) or "cuda"
+threads: null                    # CPU threads for PyTorch; null = all cores (results differ by ~0.002 across thread counts)
+
+# Preprocessing, as in the GROVER tutorial
+n_top_genes: 3000                # highly variable genes (Seurat v3 flavour)
+n_spatial_neighbors: 3           # spatial graph: k nearest spots
+
+# Training
+epochs: 300                      # the tutorial value (Train_GROVER defaults to 600)
+learning_rate: 0.0001
+dim_output: 64                   # size of each latent embedding
+
+# Clustering of the fused GROVER embedding
+n_clusters: 10
