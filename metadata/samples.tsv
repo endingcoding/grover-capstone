@@ -1,0 +1,2 @@
+sample	tissue	technology	stain	n_spots	source_url
+human_tonsil	human tonsil, FFPE	10x Visium CytAssist gene and protein expression (35 antibodies)	H&E	4194	https://www.10xgenomics.com/datasets/gene-protein-expression-library-of-human-tonsil-cytassist-ffpe-2-standard
