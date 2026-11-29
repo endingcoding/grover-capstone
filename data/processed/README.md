@@ -1,5 +1,4 @@
 # data/processed
 
-Data derived from `data/raw/` by code in this project (cleaned, filtered,
-converted, indexed). Everything here can be deleted and rebuilt with
-`pixi run reproduce`, so it is not committed to Git.
+Not used: `scripts/run_grover.py` preprocesses the raw data in memory and
+writes its outputs to `results/`. Nothing here is committed.

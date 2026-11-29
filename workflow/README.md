@@ -1,8 +1,6 @@
 # workflow
 
-Pipelines that run the analysis steps in the right order:
-
-- `Snakefile` (Snakemake, lesson 09)
-- `nextflow/main.nf` and `nextflow/nextflow.config` (Nextflow, lesson 10)
-
-Both are launched through Pixi, for example `pixi run snakemake --cores 4`.
+Not used in this project: the analysis has three steps (download, train,
+report) that run in order as Pixi tasks (`pixi run reproduce`, see
+`pixi.toml`). A Snakemake or Nextflow pipeline would add a tool without adding
+anything for one sample.
