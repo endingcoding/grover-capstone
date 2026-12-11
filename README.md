@@ -15,14 +15,17 @@ coherent regions, and how well does RNA alone predict the measured proteins?**
 Author: Yongjun Xiao (ORCID [0009-0004-5117-5377](https://orcid.org/0009-0004-5117-5377)),
 capstone project of CBIO7501 Reproducible and Open Science.
 
-## Publication
+## Course projects
 
-Xiao Y, Meng D, Huang X, Liu Y, Ruan S, Qiao Z, Zheng X (2026). GROVER:
-Graph-guided Representation of Omics and Vision with Expert Regulation for
-Adaptive Spatial Multi-omics Fusion. *Proceedings of the AAAI Conference on
-Artificial Intelligence* 40(2):1311–1318,
-<https://doi.org/10.1609/aaai.v40i2.37104> (preprint: arXiv:2511.11730).
-Original code: <https://github.com/Xubin-s-Lab/GROVER>.
+This repository serves two MBZUAI courses:
+
+- **CBIO7501 Reproducible and Open Science** (capstone): the one-command
+  reproduction below. The version handed in is the `v1.0.0` release.
+- **Deep Learning for Biomedical and Personalized Medicine** (final project):
+  starting from MISO (Coleman et al., *Nature Methods* 2025), which encodes
+  each spot independently and weights all modalities equally, GROVER adds
+  spatial and feature graph encoders, cross-modal contrastive alignment and a
+  per-spot mixture of experts. The final report is in `paper/`.
 
 ## Reproduce the results (about 10 minutes)
 
@@ -46,7 +49,8 @@ pixi run reproduce
 
 Other entry points: `pixi run tutorial` runs the original tutorial step by step
 (`notebooks/tutorial.ipynb`, executed copy in `results/tutorial.ipynb`);
-`pixi task list` shows all tasks. Settings (seed, epochs, device, threads,
+`pixi run paper` renders the course project report
+(`paper/report.pdf`, after `pixi run reproduce`); `pixi task list` shows all tasks. Settings (seed, epochs, device, threads,
 number of clusters) are in `config/config.yaml`; set `device: cuda` to train on
 a GPU with a CUDA build of PyTorch. A GitHub Action reruns `pixi run reproduce`
 on a fresh machine on every push.
@@ -81,7 +85,7 @@ nearest neighbours fall in its own cluster (12% expected at random).
 
 ## Data
 
-The example dataset is one sample used in the paper: human tonsil, FFPE, 10x
+The example dataset is one of the project's four samples: human tonsil, FFPE, 10x
 Genomics Visium CytAssist gene and protein expression, [dataset page](https://www.10xgenomics.com/datasets/gene-protein-expression-library-of-human-tonsil-cytassist-ffpe-2-standard)
 (CC BY 4.0). It contains 4,194 spots × 18,085 genes, 35 proteins, spot
 positions, a 768-dimensional OmiCLIP embedding of the H&E image per spot, and
@@ -89,7 +93,7 @@ the H&E image downsampled 10 times. It is downloaded from the
 [`data-v1` release](https://github.com/endingcoding/grover-capstone/releases/tag/data-v1)
 of this repository; `metadata/` lists the source, checksums and a data
 dictionary, and `scripts/prepare_example_data.py` shows how the archive was
-made from the files used in the paper. The data is not stored in Git.
+made from the full sample. The data is not stored in Git.
 
 The image embeddings were computed with OmiCLIP, whose pretrained weights are
 available only from its authors, so this project starts from the embeddings.
@@ -111,8 +115,7 @@ the original GROVER code so that it runs from a clean environment are listed in
 
 ## Cite
 
-See `CITATION.cff` (GitHub: "Cite this repository"); please cite the AAAI paper
-above.
+See `CITATION.cff` (GitHub: "Cite this repository").
 
 ## License
 

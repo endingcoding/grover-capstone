@@ -1,7 +1,7 @@
 """Train GROVER on one sample and save its embeddings, clusters and metrics.
 
-The steps are those of the original GROVER tutorial (tutorial.ipynb in
-https://github.com/Xubin-s-Lab/GROVER): align RNA, protein and image
+The steps are those of the original GROVER tutorial (tutorial.ipynb of the
+author's original implementation): align RNA, protein and image
 embeddings by spot barcode, preprocess each modality, build spatial and
 feature graphs, train, then cluster the fused embedding and measure how well
 the RNA -> protein translation matches the measured protein.

@@ -32,6 +32,7 @@ check = { cmd = "python --version && quarto --version", description = "Check tha
 download = { cmd = "python scripts/download_data.py", description = "Download the example dataset and verify its checksums" }
 train = { cmd = "python scripts/run_grover.py config/config.yaml", depends-on = ["download"], description = "Train GROVER and save embeddings, clusters and metrics" }
 report = { cmd = "quarto render reports/grover-report.qmd", depends-on = ["train"], description = "Render the Quarto report" }
+paper = { cmd = "quarto render paper/report.qmd --to typst", description = "Render the course project report (paper/report.pdf); run after pixi run reproduce" }
 # `pixi run reproduce`: download the data, train GROVER, render the report.
 reproduce = [{ task = "download" }, { task = "train" }, { task = "report" }]
 tutorial = { cmd = "jupyter nbconvert --to notebook --execute notebooks/tutorial.ipynb --ExecutePreprocessor.timeout=3600 --output-dir results --output tutorial.ipynb", depends-on = ["download"], description = "Run the tutorial notebook end to end (output in results/tutorial.ipynb)" }

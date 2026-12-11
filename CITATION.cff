@@ -1,7 +1,7 @@
 cff-version: 1.2.0
-message: "If you use this software, please cite the GROVER paper below and, for this reproducible version, this repository."
+message: "If you use this software, please cite it as below."
 title: "GROVER capstone: reproducible spatial multi-omics fusion of RNA, protein and histology"
-abstract: "A reproducible version of GROVER (AAAI-26) on a public human tonsil Visium CytAssist sample: one command downloads the example data, trains GROVER on the CPU and renders a report."
+abstract: "GROVER, a graph-based mixture-of-experts model that fuses spatial RNA, protein and histology, made reproducible on a public human tonsil Visium CytAssist sample: one command downloads the example data, trains GROVER on the CPU and renders a report."
 type: software
 authors:
   - given-names: "Yongjun"
@@ -18,29 +18,3 @@ keywords:
   - graph neural network
   - mixture of experts
   - reproducibility
-preferred-citation:
-  type: conference-paper
-  title: "GROVER: Graph-guided Representation of Omics and Vision with Expert Regulation for Adaptive Spatial Multi-omics Fusion"
-  authors:
-    - given-names: "Yongjun"
-      family-names: "Xiao"
-      orcid: "https://orcid.org/0009-0004-5117-5377"
-    - given-names: "Dian"
-      family-names: "Meng"
-    - given-names: "Xinlei"
-      family-names: "Huang"
-    - given-names: "Yanran"
-      family-names: "Liu"
-    - given-names: "Shiwei"
-      family-names: "Ruan"
-    - given-names: "Ziyue"
-      family-names: "Qiao"
-    - given-names: "Xubin"
-      family-names: "Zheng"
-  collection-title: "Proceedings of the AAAI Conference on Artificial Intelligence"
-  volume: 40
-  issue: 2
-  start: 1311
-  end: 1318
-  year: 2026
-  doi: "10.1609/aaai.v40i2.37104"

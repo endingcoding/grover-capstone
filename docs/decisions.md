@@ -1,6 +1,6 @@
 # Decision log
 
-- **One sample, as example data.** The paper uses four 10x Visium CytAssist
+- **One sample, as example data.** The full project uses four 10x Visium CytAssist
   samples (about 12 GB). The capstone reproduces the tutorial sample, human
   tonsil (H&E), so that a classmate can rerun it in about ten minutes. The
   other samples work with the same code by changing `data_dir` in
