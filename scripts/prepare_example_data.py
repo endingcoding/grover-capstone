@@ -2,9 +2,9 @@
 
 This script documents how the archive on the GitHub release was made. It is
 run once by the author, not by `pixi run reproduce`, because it needs the full
-dataset used in the GROVER paper (about 1.5 GB for this sample).
+dataset (about 1.5 GB for this sample).
 
-Input (folder of the full Human Tonsil sample, as used in the paper):
+Input (folder of the full Human Tonsil sample):
     rna.h5ad              gene expression (10x Visium CytAssist, FFPE)
     protein.h5ad          35-antibody protein panel, same spots
     locs.csv              spot positions: array row/col ('2','3'), full-resolution pixel row/col ('4','5')

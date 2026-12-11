@@ -19,7 +19,7 @@ jupyter: python3
 
 Spatial transcriptomics measures thousands of genes per spot, spatial proteomics
 a few dozen proteins, and the H&E image shows the tissue at a much finer
-resolution than either. GROVER [@xiao2026grover] fuses the three modalities into
+resolution than either. GROVER fuses the three modalities into
 one embedding per spot. On one public sample we ask: **does the fused embedding
 separate the tissue into spatially coherent regions, and how well does the RNA
 embedding alone predict the measured protein panel?**

@@ -1,0 +1,432 @@
+---
+title: "Beyond MISO: graph-guided, contrastively aligned and expert-gated fusion of spatial RNA, protein and histology"
+subtitle: "Final project report, Deep Learning for Biomedical and Personalized Medicine (MBZUAI, Fall 2026)"
+author:
+  - name: Yongjun Xiao
+    affiliations: MBZUAI
+    email: Yongjun.Xiao@mbzuai.ac.ae
+date: today
+abstract: |
+  Spatial multi-omics platforms measure RNA, a protein panel and an H&E image on
+  the same tissue section, and a central task is to fuse them into one
+  representation per spot that reveals tissue domains. I reproduced MISO, a
+  recent fusion method, on four 10x Visium CytAssist datasets and found that its
+  embeddings separate domains poorly (silhouette 7–11%), which I trace to three
+  design choices: spots are encoded independently of their neighbours, the
+  modality embeddings are never aligned, and every modality has the same weight
+  at every spot. To address these, I study GROVER, a model that (i) encodes
+  spatial and feature neighbourhood graphs with Kolmogorov–Arnold graph
+  convolutions and attention, (ii) aligns modalities with a masked cross-modal
+  contrastive loss, and (iii) fuses them with a per-spot gated mixture of
+  experts. Across four datasets and five cluster numbers, GROVER raises the
+  silhouette coefficient from 7–11% (MISO) to 23–38% and improves ARI over MISO
+  on three of four datasets; an ablation shows that each component contributes.
+  All code and a one-command reproduction of the tonsil experiment are public.
+format:
+  typst:
+    papersize: a4
+    margin:
+      x: 2cm
+      y: 2cm
+    fontsize: 10pt
+    section-numbering: "1.1"
+    keep-typ: false
+bibliography: references.bib
+execute:
+  echo: false
+  warning: false
+jupyter: python3
+---
+
+```{python}
+#| label: setup
+import json
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import yaml
+from IPython.display import Markdown
+from PIL import Image
+
+import os
+if not Path("config").exists():  # rendered from inside paper/
+    os.chdir("..")
+bench = pd.read_csv("paper/benchmark.csv")
+abl = pd.read_csv("paper/ablation.csv")
+config = yaml.safe_load(Path("config/config.yaml").read_text())
+results = Path(config["results_dir"])
+data_dir = Path(config["data_dir"])
+metrics = json.loads((results / "metrics.json").read_text())
+clusters = pd.read_csv(results / "clusters.csv", index_col="barcode")
+
+datasets = list(dict.fromkeys(bench["dataset"]))
+methods = ["MISO", "SpatialGlue", "COSMOS", "GROVER"]
+
+def md(df, widths=None):
+    """DataFrame -> Markdown table (avoids an extra dependency); widths = relative column widths."""
+    widths = widths or [3] * len(df.columns)
+    head = "| " + " | ".join(df.columns) + " |"
+    sep = "|" + "|".join("-" * w for w in widths) + "|"
+    body = ["| " + " | ".join(str(v) for v in row) + " |" for row in df.itertuples(index=False)]
+    return Markdown("\n".join([head, sep, *body]))
+
+short = {"Human Tonsil": "Tonsil", "Human Breast Cancer": "Breast\ncancer",
+         "Human Glioblastoma": "Glioblastoma", "Human Tonsil (add-on Abs)": "Tonsil\n(add-on)"}
+
+def val(d, m, k):
+    row = bench[(bench.dataset == d) & (bench.method == m)].iloc[0]
+    return float(row[k])
+
+sc_miso = [val(d, "MISO", "SC") for d in datasets]
+sc_grover = [val(d, "GROVER", "SC") for d in datasets]
+ari_wins = int(sum(val(d, "GROVER", "ARI") > val(d, "MISO", "ARI") for d in datasets))
+```
+
+# Introduction
+
+Tissue function depends on which cells sit next to each other. Spatial
+transcriptomics measures gene expression at thousands of spots across a tissue
+section, and recent platforms such as 10x Genomics Visium CytAssist add a panel
+of antibody-derived protein measurements (ADT) and a high-resolution H&E image
+of the same section. Each modality sees something different: RNA is broad but
+noisy, proteins are few but closer to cell function, and histology shows
+morphology at a far finer scale than the spots. Fusing them into one
+representation per spot is the basis for identifying tissue domains, such as
+the germinal centres of a lymph node or the tumour–stroma boundary, which in
+turn matters for diagnosis and for personalised treatment.
+
+The project follows the course recipe: pick a paper, reproduce its results,
+then make an incremental contribution. I chose MISO [@coleman2025miso]
+(*Nature Methods*, 2025), which fuses RNA, protein and histology with
+modality-specific encoders and outer-product interactions. Reproducing it on
+four public datasets (@sec-miso) showed clear weaknesses: silhouette scores of
+only `{python} f"{min(sc_miso):.0f}–{max(sc_miso):.0f}"`% and ARI values that
+vary strongly with the number of clusters. My analysis points to three causes,
+each of which suggests a remedy:
+
+1. **No neighbourhood context.** MISO encodes each spot on its own, although
+   neighbouring spots usually belong to the same domain. *Remedy:* encode a
+   spatial graph and a feature-similarity graph per modality with graph
+   convolutions, and let attention balance the two views.
+2. **No cross-modal alignment.** Nothing forces the RNA, protein and image
+   embeddings of a spot to agree. *Remedy:* a cross-modal contrastive loss that
+   pulls together the embeddings of the same spot and masks near-duplicate
+   negatives.
+3. **Fixed modality weights.** Every modality counts equally at every spot,
+   even where one is noisy (for example a folded or blurred patch of the
+   image). *Remedy:* a per-spot gated mixture of modality experts that can
+   switch off an unreliable modality.
+
+The resulting model, GROVER, is described in @sec-method and evaluated against
+MISO, SpatialGlue [@long2024spatialglue] and COSMOS [@zhou2025cosmos] in
+@sec-results, with an ablation of each component and a reproducible case study
+on the human tonsil.
+
+# Related work
+
+**Spatial multi-omics fusion.** SpatialGlue [@long2024spatialglue] builds a
+spatial and a feature graph per modality, encodes them with graph convolutional
+networks [@kipf2017gcn] and combines modalities with attention; it handles two
+omics modalities but no image. COSMOS [@zhou2025cosmos] integrates two spatial omics modalities with graph
+neural networks. MISO [@coleman2025miso] fuses RNA, protein *and* histology;
+it uses a pretrained vision transformer for image
+features, per-modality MLP encoders and outer products to model interactions,
+but no spatial graph and no alignment objective.
+
+**Building blocks.** Kolmogorov–Arnold networks (KAN) [@liu2024kan] replace the
+fixed activation of a linear layer by learnable univariate functions on every
+edge and have been proposed as a more expressive drop-in for MLP layers.
+Contrastive learning with the InfoNCE objective [@oord2018cpc] aligns paired
+views of the same sample. Sparsely gated mixtures of experts [@shazeer2017moe]
+route each input to a subset of specialised sub-networks. Histology features
+here come from OmiCLIP [@chen2025omiclip], a visual–omics foundation model
+trained on paired H&E and transcriptomics.
+
+# Method {#sec-method}
+
+![Overview of GROVER. Left: a spatial k-nearest-neighbour graph from spot coordinates and one feature graph per modality (RNA, ADT, image embeddings). Middle: KAN-GCN encoders with shared weights encode both graphs per modality, attention fuses the two views, and a contrastive loss aligns the modalities. Right: a gate scores each modality per spot; experts above the threshold are mixed into the fused embedding, which decoders map back to every modality.](framework.jpg){#fig-framework width=100%}
+
+**Input.** A section has $N$ spots with coordinates $S \in \mathbb{R}^{N\times 2}$
+and three feature matrices $X^{(m)}$, $m \in \{R, A, I\}$: RNA (highly variable
+genes, library-size normalised, $\log(1+x)$, PCA), ADT (centred log-ratio per
+spot, PCA) and image (a 768-dimensional OmiCLIP embedding of the H&E patch
+centred on each spot). Preprocessing follows Scanpy [@wolf2018scanpy].
+
+**Graph encoders.** A spatial graph $G^S$ links each spot to its
+`{python} config["n_spatial_neighbors"]` nearest spots, and a feature graph
+$G^{F(m)}$ links each spot to its 20 most correlated spots in modality $m$.
+A graph convolution [@kipf2017gcn] propagates features as
+$H^{(l+1)} = \sigma(\hat A H^{(l)} W^{(l)})$ with the normalised adjacency
+$\hat A$. In the KAN-GCN encoder the linear map $H W$ is replaced by a
+Kolmogorov–Arnold layer, $F(H)_{i,q} = \sum_p \phi_{q,p}(H_{i,p})$ with learnable
+univariate functions $\phi$ (reflectional-switch basis functions, as in FasterKAN, in the implementation), so
+$H^{(l+1)} = \sigma(\hat A\, F(H^{(l)}))$. The same encoder (shared weights) is
+applied to both graphs of a modality, giving $e_i^S$ and $e_i^{F}$, which an
+attention layer combines per spot:
+$\alpha_i^{t} = \mathrm{softmax}_t\left(q^\top \tanh(W e_i^{t} + b)\right)$,
+$\tilde e_i^{(m)} = \alpha_i^S e_i^S + \alpha_i^F e_i^F$.
+
+**Masked cross-modal contrastive loss.** For two modalities $m_1, m_2$, the
+embeddings of the same spot are a positive pair and those of other spots are
+negatives. Because neighbouring spots of the same domain are often nearly
+identical, treating them as negatives would push apart spots that should be
+close. Negatives whose cosine similarity to the anchor exceeds $\delta = 0.8$
+are therefore masked out of the denominator:
+$$
+\ell(m_1\to m_2) = -\frac{1}{N}\sum_i \log
+\frac{\exp(\cos(\tilde e_i^{m_1}, \tilde e_i^{m_2})/\tau)}
+{\sum_j M_{ij}\exp(\cos(\tilde e_i^{m_1}, \tilde e_j^{m_2})/\tau)},
+$$
+with $M_{ij} = 0$ for masked pairs and temperature $\tau = 0.2$. The loss is
+symmetrised, $L_{\text{con}}^{(m_1,m_2)} = (\ell(m_1 \to m_2) + \ell(m_2 \to m_1))/2$,
+and applied to the pairs RNA–ADT, RNA–image and ADT–image.
+
+**Self-adaptive mixture of experts.** A gate scores the modalities of each spot
+from the mean of the aligned embeddings,
+$\beta_i = \mathrm{softmax}(W_g \bar e_i) \in \mathbb{R}^3$. Scores below a
+threshold $\gamma = 0.3$ are set to zero and the rest renormalised, so that a
+modality judged unreliable at that spot is switched off. Each modality has its
+own feed-forward expert, and the fused embedding is
+$z_i = \sum_m s_i^{(m)} \mathrm{FFN}^{(m)}(\tilde e_i^{(m)})$. With three
+experts the largest softmax score is at least $1/3 > \gamma$, so at least one
+expert always remains active.
+
+**Training objective.** Graph decoders map $z_i$ back to every modality, with
+a mean squared reconstruction loss $L_{\text{rec}}^{(m)}$. A small decoder also
+translates the RNA embedding into the ADT feature space ($L_{\text{tr}}$),
+which lets the model predict proteins from RNA alone. The total loss is
+$L = \sum_m L_{\text{rec}}^{(m)} + \lambda \sum_{(m_1,m_2)} L_{\text{con}}^{(m_1,m_2)} + \lambda L_{\text{tr}}$
+with $\lambda = 2$. The model is trained with Adam (learning rate
+`{python} config["learning_rate"]`, embedding size `{python} config["dim_output"]`)
+for `{python} config["epochs"]` epochs, after which the losses had converged.
+Domains are obtained by clustering $Z$.
+
+# Experiments {#sec-results}
+
+## Data, baselines and metrics
+
+```{python}
+#| label: tbl-data
+#| tbl-cap: "The four 10x Genomics Visium CytAssist datasets (FFPE, public under CC BY 4.0). Each spot has RNA (18,085 genes), an antibody panel and a 768-dimensional OmiCLIP embedding of the H&E image."
+md(pd.DataFrame({
+    "Dataset": ["Human Tonsil (H&E)", "Human Tonsil with add-on antibodies (H&E)",
+                "Human Breast Cancer (IF)", "Human Glioblastoma (IF)"],
+    "Spots": ["4,194", "4,908", "4,165", "5,745"],
+    "Proteins": [35, 41, 35, 35],
+}))
+```
+
+I use the four Visium CytAssist gene and protein expression datasets released
+by 10x Genomics [@tenx_datasets] (@tbl-data). Baselines are MISO
+[@coleman2025miso], SpatialGlue [@long2024spatialglue] and COSMOS
+[@zhou2025cosmos], each run with the authors' code on the same datasets;
+MISO and GROVER also use the histology image. As no expert annotation exists for these sections, label-based
+metrics (ARI, NMI, AMI, FMI, Jaccard, purity) are computed against cell-type
+clusterings derived separately from RNA and ADT, and label-free metrics
+(silhouette coefficient SC, Calinski–Harabasz index CHI, Davies–Bouldin index
+DBI) measure the compactness of the embedding itself. Because the true number
+of domains is unknown, every method is clustered into 6, 7, 8, 9 and 10
+clusters, and I report the mean ± standard deviation over these five settings.
+
+## Reproducing MISO {#sec-miso}
+
+I set up the MISO environment from its repository and ran it on all four
+datasets. The authors released preprocessed inputs for only one dataset, so I
+built the pipeline for the other three: RNA and ADT preprocessing as above,
+and for histology, spot-to-pixel alignment of the full-resolution image,
+patch extraction around each spot and encoding with OmiCLIP. The alignment
+was checked by overlaying spots on the image. The reproduced MISO results
+(MISO rows of @tbl-main) are reasonable on label-based metrics but weak on
+label-free ones: SC is only `{python} f"{min(sc_miso):.1f}–{max(sc_miso):.1f}"`%
+and DBI above 200 on every dataset, meaning that the clusters of the MISO
+embedding overlap heavily. This is the gap that motivated GROVER.
+
+## Main results
+
+```{python}
+#| label: tbl-main
+#| tbl-cap: "Clustering performance on four datasets, mean ± SD over 6–10 clusters (%, except CHI). Higher is better except DBI (×100). Best value per dataset in bold."
+cols = ["ARI", "NMI", "FMI", "Purity", "SC", "CHI", "DBI"]
+lower_better = {"DBI"}
+rows = []
+for d in datasets:
+    sub = bench[bench.dataset == d].set_index("method").loc[methods]
+    for m in methods:
+        r = {"Dataset": short[d].replace("\n", " ") if m == methods[0] else "", "Method": m}
+        for c in cols:
+            best = sub[c].min() if c in lower_better else sub[c].max()
+            fmt = "{:.0f}±{:.0f}" if c == "CHI" else "{:.1f}±{:.1f}"
+            s = fmt.format(sub.loc[m, c], sub.loc[m, c + "_sd"])
+            r[c] = f"**{s}**" if sub.loc[m, c] == best else s
+        rows.append(r)
+md(pd.DataFrame(rows), widths=[16, 13, 11, 11, 11, 11, 10, 10, 11])
+```
+
+@tbl-main and @fig-bars summarise the comparison. The clearest effect is on the
+label-free metrics: GROVER's silhouette coefficient is
+`{python} f"{min(sc_grover):.1f}–{max(sc_grover):.1f}"`% against
+`{python} f"{min(sc_miso):.1f}–{max(sc_miso):.1f}"`% for MISO, and its DBI is the
+lowest on three of the four datasets, so the fused embedding forms much
+more compact and better separated clusters. On label-based metrics GROVER beats
+MISO in ARI on `{python} ari_wins` of 4 datasets, has the best ARI on both tonsil
+datasets and breast cancer, and the best NMI on both tonsil datasets. On glioblastoma MISO has a higher ARI
+(`{python} val("Human Glioblastoma", "MISO", "ARI")` vs
+`{python} val("Human Glioblastoma", "GROVER", "ARI")`) and FMI, while GROVER has
+higher NMI and purity; SpatialGlue, which also uses spatial graphs, is close to
+GROVER on several label-based metrics. The standard deviations over cluster
+numbers are large for every method (up to ±12 ARI points), so differences of
+one or two points should not be over-interpreted.
+
+```{python}
+#| label: fig-bars
+#| fig-cap: "ARI (left) and silhouette coefficient (right) per dataset and method, mean over 6–10 clusters; error bars show the SD."
+#| fig-width: 7.5
+#| fig-height: 2.8
+colors = {"MISO": "#9e9e9e", "SpatialGlue": "#6baed6", "COSMOS": "#fdae6b", "GROVER": "#2a78d6"}
+fig, axes = plt.subplots(1, 2, figsize=(7.5, 2.8))
+x = np.arange(len(datasets))
+w = 0.2
+for ax, metric in zip(axes, ["ARI", "SC"]):
+    for k, m in enumerate(methods):
+        v = [val(d, m, metric) for d in datasets]
+        e = [val(d, m, metric + "_sd") for d in datasets]
+        ax.bar(x + (k - 1.5) * w, v, w, yerr=e, capsize=1.5, color=colors[m], label=m,
+               error_kw={"linewidth": 0.6})
+    ax.set_xticks(x, [short[d] for d in datasets], fontsize=7)
+    ax.set_ylabel(f"{metric} (%)", fontsize=8)
+    ax.tick_params(axis="y", labelsize=7)
+    ax.spines[["top", "right"]].set_visible(False)
+axes[1].legend(fontsize=7, frameon=False, ncol=2, loc="upper left")
+fig.tight_layout()
+plt.show()
+```
+
+## Ablation study
+
+```{python}
+#| label: tbl-ablation
+#| tbl-cap: "Ablation on the Human Tonsil with add-on antibodies dataset, mean ± SD over 6–10 clusters. Each row removes one component from the full model: the MoE is replaced by a sum of the modality embeddings, the contrastive loss is dropped, or KAN-GCN is replaced by a standard GCN."
+acols = ["ARI", "NMI", "FMI", "Purity", "SC", "CHI", "DBI"]
+arows = []
+for _, r in abl.iterrows():
+    d = {"Variant": r["variant"]}
+    for c in acols:
+        fmt = "{:.0f}±{:.0f}" if c == "CHI" else "{:.1f}±{:.1f}"
+        d[c] = fmt.format(r[c], r[c + "_sd"])
+    arows.append(d)
+md(pd.DataFrame(arows), widths=[16, 11, 11, 11, 11, 10, 10, 11])
+```
+
+```{python}
+full = abl.iloc[0]
+def drop(i, c):
+    return full[c] - abl.iloc[i][c]
+```
+
+To measure what each component contributes, I removed them one at a time on
+the tonsil dataset with add-on antibodies (@tbl-ablation). Replacing the
+mixture of experts by a plain sum of the modality embeddings costs
+`{python} f"{drop(1, 'ARI'):.1f}"` ARI and `{python} f"{drop(1, 'SC'):.1f}"` SC
+points, the largest drop in ARI, which supports per-spot weighting of
+modalities.
+Removing the contrastive loss mainly hurts the label-free metrics (SC
+`{python} f"{full['SC']:.1f}"` → `{python} f"{abl.iloc[2]['SC']:.1f}"`), consistent
+with its role of aligning the modality embeddings before fusion. Replacing the
+KAN-GCN encoder by a standard GCN lowers every label-based metric
+(ARI −`{python} f"{drop(3, 'ARI'):.1f}"`, NMI −`{python} f"{drop(3, 'NMI'):.1f}"`)
+but *raises* SC, CHI and lowers DBI. A plain GCN thus produces tighter
+clusters that agree less with the RNA- and ADT-derived cell types, a reminder
+that label-free compactness alone is not a sufficient target; I keep KAN-GCN
+because agreement with biology is the purpose of the embedding.
+
+## Case study: human tonsil {#sec-case}
+
+```{python}
+#| label: fig-tonsil
+#| fig-cap: "GROVER domains on the human tonsil (left) and the per-spot cosine similarity between the protein features predicted from RNA alone and the measured ones (right)."
+#| fig-width: 7.5
+#| fig-height: 3.4
+from sklearn.metrics.pairwise import cosine_similarity
+he = Image.open(data_dir / "he_lowres.png")
+scale = json.loads((data_dir / "he_lowres.json").read_text())["scale"]
+emb = np.load(results / "embeddings.npz")
+cos = np.diag(cosine_similarity(emb["rna_to_protein"], emb["protein_measured"]))
+fig, axes = plt.subplots(1, 2, figsize=(7.5, 3.4), gridspec_kw={"width_ratios": [1.15, 1]})
+ax = axes[0]
+ax.imshow(he, alpha=0.7)
+n = config["n_clusters"]
+ax.scatter(clusters["pixel_col"] * scale, clusters["pixel_row"] * scale,
+           c=clusters["cluster"], cmap=plt.get_cmap("tab10", n), s=1.5,
+           vmin=-0.5, vmax=n - 0.5)
+ax.set_axis_off()
+ax = axes[1]
+ax.hist(cos, bins=50, color="#2a78d6")
+ax.axvline(cos.mean(), color="black", linestyle="--", linewidth=1)
+ax.set_xlabel("Cosine similarity per spot", fontsize=8)
+ax.set_ylabel("Spots", fontsize=8)
+ax.tick_params(labelsize=7)
+ax.spines[["top", "right"]].set_visible(False)
+fig.tight_layout()
+plt.show()
+```
+
+```{python}
+from sklearn.neighbors import NearestNeighbors
+k = config["n_spatial_neighbors"]
+xy = clusters[["array_row", "array_col"]].to_numpy()
+_, idx = NearestNeighbors(n_neighbors=k + 1).fit(xy).kneighbors(xy)
+lab = clusters["cluster"].to_numpy()
+same = (lab[idx[:, 1:]] == lab[:, None]).mean()
+expected = float((clusters["cluster"].value_counts(normalize=True) ** 2).sum())
+```
+
+To make the results inspectable, the public repository reruns GROVER on the
+human tonsil with one command on a CPU (`{python} f"{metrics['n_spots']:,}"` spots,
+`{python} config['n_clusters']` clusters, seed `{python} config['seed']`). The
+domains form contiguous regions, and several appear as rounded patches over the
+lymphoid follicles visible in the H&E image (@fig-tonsil, left):
+`{python} f"{100 * same:.0f}"`% of each spot's `{python} k` nearest neighbours share
+its cluster, against `{python} f"{100 * expected:.0f}"`% expected for randomly placed
+labels. Part of this coherence comes from the spatial graph by design. The
+RNA → protein translation reaches a mean per-spot cosine similarity of
+`{python} f"{metrics['cosine_mean']:.2f}"` (@fig-tonsil, right; MAE
+`{python} f"{metrics['mae']:.3f}"`): RNA carries part, but far from all, of the
+protein signal.
+
+# Discussion and limitations
+
+The experiments support the three diagnoses made from the MISO reproduction.
+Graph encoders and contrastive alignment give much more compact embeddings,
+and the mixture of experts and the contrastive loss each matter: removing
+either costs about 16 points of silhouette. Several
+limitations remain. First, there are no expert domain annotations for these
+sections, so the label-based metrics measure agreement with RNA- and
+ADT-derived clusterings rather than with ground truth. Second, the reported
+spread is over cluster numbers, not over random seeds; repeated runs with
+different seeds would give a fairer estimate of the variance. Third, the
+ablation was run on one dataset only. Fourth, the gains of GROVER over
+SpatialGlue on label-based metrics are small and within one standard
+deviation, and on glioblastoma MISO remains better on ARI. Finally, image
+features come from OmiCLIP, whose weights are only available from its
+authors, which limits who can rerun the image-encoding step.
+
+# Conclusion
+
+Starting from a reproduction of MISO, I identified three weaknesses of its
+design and evaluated a model that addresses each of them with graph encoders,
+masked cross-modal contrastive alignment and a per-spot mixture of experts. On
+four public spatial multi-omics datasets this raises the silhouette
+coefficient from about 10% to 23–38% and improves ARI over MISO on three of
+four datasets. Natural next steps are expert-annotated benchmarks, repeated
+seeds, and testing whether the gating weights flag low-quality image regions.
+
+# Code and data availability {.unnumbered}
+
+Code, configuration and a one-command reproduction of the tonsil case study
+(`pixi run reproduce`, about ten minutes on a laptop CPU) are at
+<https://github.com/endingcoding/grover-capstone>; this report is rendered from
+`paper/report.qmd` by `pixi run paper`. All datasets are public from 10x
+Genomics under CC BY 4.0.
+
